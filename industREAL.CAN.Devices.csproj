@@ -1,0 +1,22 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+	  <TargetFramework>net8.0</TargetFramework>
+	  <PackageId>industREAL.CAN.CanDevices</PackageId>
+	  <Version>0.0.8</Version>
+	  <TargetFramework>net8.0</TargetFramework>
+	  <ImplicitUsings>enable</ImplicitUsings>
+	  <Nullable>enable</Nullable>
+	  <Authors>industREAL</Authors>
+	  <Description>industREAL CAN Bus based device classes</Description>
+	  <IsPackable>true</IsPackable>
+	  <PackProjectReferences>true</PackProjectReferences>
+
+
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\industREAL.CAN.CORE\industREAL.CAN.CORE.csproj" />
+  </ItemGroup>
+
+</Project>

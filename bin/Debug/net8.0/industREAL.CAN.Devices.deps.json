@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "industREAL.CAN.Devices/0.0.8": {
+        "dependencies": {
+          "industREAL.CAN.CORE": "0.1.0"
+        },
+        "runtime": {
+          "industREAL.CAN.Devices.dll": {}
+        }
+      },
+      "industREAL.CAN.CORE/0.1.0": {
+        "runtime": {
+          "industREAL.CAN.CORE.dll": {
+            "assemblyVersion": "0.1.0.0",
+            "fileVersion": "0.1.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "industREAL.CAN.Devices/0.0.8": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "industREAL.CAN.CORE/0.1.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}
