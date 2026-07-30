@@ -19,8 +19,19 @@ namespace industREAL.CAN.CANGW
         public float CurrentLimit;
         public ushort actualPosition;
         public ushort targetPosition;  /* Received on UDP by external tool 0 to 32767  */
-        public char targetSpeed;       /* Received on UDP by external tool -127 to 127 */
-        public DateTime lastSeen;
+
+        /// <summary>Commanded speed, -127..127.</summary>
+        /// <remarks>
+        /// Was typed <c>char</c> - an unsigned UTF-16 code unit - so the documented
+        /// negative (retract) half of the range was unrepresentable, and the
+        /// big-endian split in <see cref="getPeriodicOutput"/> always produced a
+        /// zero high byte.
+        /// </remarks>
+        public sbyte targetSpeed;
+
+        // `public DateTime lastSeen` used to be declared here, shadowing the base
+        // class property (CS0108). Nothing ever assigned it, so the visible value
+        // was permanently DateTime.MinValue while the base tracked the real one.
         public bool isEnabled;
         #endregion /* VARIABLES */
         
@@ -41,7 +52,7 @@ namespace industREAL.CAN.CANGW
         /// It creates a CAN (4byte DLC) frame updating the LinearActuators with position data and speed.
         /// </summary>
         /// <returns></returns>
-        public override CanFrame getPeriodicOutput()
+        public override CanFrame? getPeriodicOutput()
         {
             if (isEnabled)
             {
@@ -50,10 +61,17 @@ namespace industREAL.CAN.CANGW
                 actFrame._flags = CanFlags.ExtendedId;
                 actFrame._canID = this.canBaseID | (uint)LinearActuatorFunction.MotionControl;
 
-                actFrame._data[0] = (byte)(targetPosition >> 8);
-                actFrame._data[1] = (byte)(targetPosition & 0xFF);
-                actFrame._data[2] = (byte)(targetSpeed >> 8);
-                actFrame._data[3] = (byte)(targetSpeed & 0xFF);
+                // Snapshot the setpoints once: they are plain fields written by the
+                // application thread and read here on the dispatcher thread, so
+                // reading each twice could serialise a torn command built from two
+                // different updates.
+                ushort position = targetPosition;
+                short speed = targetSpeed;
+
+                actFrame._data[0] = (byte)(position >> 8);
+                actFrame._data[1] = (byte)(position & 0xFF);
+                actFrame._data[2] = (byte)((speed >> 8) & 0xFF);
+                actFrame._data[3] = (byte)(speed & 0xFF);
 
                 return actFrame;
             }
@@ -72,20 +90,52 @@ namespace industREAL.CAN.CANGW
         public override void HandleMessage(CanFrame pFrame)
         {
             base.HandleMessage(pFrame);
+
+            if (!Owns(pFrame)) return;
+
             try
             {
+                // This used to decode EVERY frame routed to the device as an 8-byte
+                // periodic report, with no function-code dispatch: a StatusReport, a
+                // SetDeviceId reply or an echoed 4-byte MotionControl frame was
+                // silently reinterpreted as position/current/temperature, and the
+                // short ones threw IndexOutOfRange into the catch below.
+                switch ((LinearActuatorFunction)FunctionOf(pFrame))
+                {
+                    case LinearActuatorFunction.PeriodicReport:
+                        DecodePeriodicReport(pFrame);
+                        break;
 
-                Flags = (ushort)(pFrame._data[0] << 8 | pFrame._data[1]);
-                ushort raw = (ushort)((pFrame._data[2] << 8) | pFrame._data[3]);
-                CurrentMeasured = raw / 10f;
-                actualPosition = (ushort)(pFrame._data[4] << 8 | pFrame._data[5]);
-                Temperature = pFrame._data[6] / 1.0f;
-                Voltage = pFrame._data[7] / 1.0f;
+                    default:
+                        // StatusReport / MotionControl / SetDeviceId are not decoded
+                        // yet; liveness has already been stamped by the base class.
+                        break;
+                }
             }
             catch (Exception e)
             {
-                Log.Error("LinearActuator: Exception in CAN HandleMessage: " + e.Message);
+                Log.Error(e, "LinearActuator: exception decoding CAN frame");
             }
+        }
+
+        /// <summary>
+        /// Byte order MSB first: FlagsH FlagsL ImonH ImonL PosH PosL Temperature Voltage
+        /// </summary>
+        private void DecodePeriodicReport(CanFrame pFrame)
+        {
+            var d = pFrame._data;
+            if (d.Length < 8)
+            {
+                Log.Warn("LinearActuator: periodic report is {0} bytes, expected 8", d.Length);
+                return;
+            }
+
+            Flags = (ushort)(d[0] << 8 | d[1]);
+            ushort raw = (ushort)((d[2] << 8) | d[3]);
+            CurrentMeasured = raw / 10f;
+            actualPosition = (ushort)(d[4] << 8 | d[5]);
+            Temperature = d[6] / 1.0f;
+            Voltage = d[7] / 1.0f;
         }
 
         #region GETTERS_FOR_FAULTS

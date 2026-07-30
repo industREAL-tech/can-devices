@@ -26,7 +26,10 @@ namespace industREAL.CAN.CANGW
         public float measuredVoltage  { get; private set; }
         public ushort measuredCurrent { get; private set; }
 
-        public string nickName { get; }
+        // `public string nickName { get; }` used to be declared here, shadowing the
+        // inherited public field (CS0108) with no setter - so the constructor's
+        // nickName argument reached only the base class while the more visible
+        // derived member stayed null forever. The base field is used instead.
 
         public bool            isEnabled { get; private set; }
         public bool            isHoming { get; private set; }
@@ -48,7 +51,7 @@ namespace industREAL.CAN.CANGW
         #endregion CONSTRUCTOR
 
         #region OVERRIDES
-        public override CanFrame getPeriodicOutput()
+        public override CanFrame? getPeriodicOutput()
         {
             if (isActive)
             {
@@ -79,43 +82,68 @@ namespace industREAL.CAN.CANGW
             {
                 base.HandleMessage(pFrame);
 
-                switch ((ServoFunction)(pFrame._canID & (uint)ServoFunction.FUNCTION_MASK))
+                if (!Owns(pFrame)) return;
+
+                var d = pFrame._data;
+
+                switch ((ServoFunction)FunctionOf(pFrame))
                 {
                     case ServoFunction.PeriodicReport:
                         {
-                            this.ActualPosition = (int)(((UInt32)pFrame._data[3]) |
-                                                ((UInt32)pFrame._data[2] << 8) |
-                                                ((UInt32)pFrame._data[1] << 16) |
-                                                ((UInt32)pFrame._data[0] << 24));
+                            // Guarded: an 8-byte report was assumed unconditionally,
+                            // so a short frame threw IndexOutOfRange into the catch.
+                            if (d.Length < 8)
+                            {
+                                Log.Warn("Servo {0:X}: periodic report is {1} bytes, expected 8",
+                                         canBaseID, d.Length);
+                                return;
+                            }
 
-                            this.measuredCurrent = (ushort)((pFrame._data[4] << 8) | pFrame._data[5]);
-                            this.measuredVoltage = pFrame._data[6] / 1.0f;
-                            this.measuredTemperaturePcb = pFrame._data[7] / 1.0f;
+                            this.ActualPosition = (int)(((UInt32)d[3]) |
+                                                ((UInt32)d[2] << 8) |
+                                                ((UInt32)d[1] << 16) |
+                                                ((UInt32)d[0] << 24));
+
+                            this.measuredCurrent = (ushort)((d[4] << 8) | d[5]);
+                            this.measuredVoltage = d[6] / 1.0f;
+                            this.measuredTemperaturePcb = d[7] / 1.0f;
                         }
                         break;
 
                     case ServoFunction.StatusReport:
                         {
-                            ushort faultsWord = BinaryPrimitives.ReadUInt16BigEndian(pFrame._data.AsSpan(0, 2));
+                            if (d.Length < 2)
+                            {
+                                Log.Warn("Servo {0:X}: status report is {1} bytes, expected at least 2",
+                                         canBaseID, d.Length);
+                                return;
+                            }
+
+                            ushort faultsWord = BinaryPrimitives.ReadUInt16BigEndian(d.AsSpan(0, 2));
                             faults = (ServoFaultFlags)faultsWord;
 
                             //TODO: Remove it later due to it was just because of the BeerChamp legacy firmware!!!!
 
-                            if (pFrame._data.Length < 6) return;
+                            if (d.Length < 6) return;
 
-                            isEnabled = pFrame._data[2] != 0;
-                            isHoming = pFrame._data[3] != 0;
-                            isCalibrating = pFrame._data[4] != 0;
-                            isHomeDone = pFrame._data[5] != 0;
+                            isEnabled = d[2] != 0;
+                            isHoming = d[3] != 0;
+                            isCalibrating = d[4] != 0;
+                            isHomeDone = d[5] != 0;
                         }
                         break;
 
-                    default: Debug.WriteLine("UNKNOWN CAN FUnction: "); break;
+                    default:
+                        Log.Debug("Servo {0:X}: unhandled function 0x{1:X}", canBaseID, FunctionOf(pFrame));
+                        break;
 
                 }
             }catch(Exception e)
             {
-                Log.Debug("Servo Device EXCEPTION", e.Message);
+                // The exception used to be passed as a FORMAT ARGUMENT to a message
+                // with no placeholder, so a sink calling string.Format(message, args)
+                // discarded it and the real error text never reached the log.
+                Log.Error(e, "Servo {0:X}: exception decoding CAN frame", canBaseID);
             }
 
             
