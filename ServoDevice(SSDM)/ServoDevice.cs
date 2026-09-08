@@ -24,7 +24,22 @@ namespace industREAL.CAN.CANGW
         public bool  isActive;
         public float measuredTemperaturePcb { get; private set; }
         public float measuredVoltage  { get; private set; }
-        public ushort measuredCurrent { get; private set; }
+
+        /// <summary>Velocity from the last state report, in encoder counts per
+        /// control period. Signed: negative is the other direction.</summary>
+        /// <remarks>
+        /// This replaces <c>measuredCurrent</c>, which read the same two bytes.
+        /// State report bytes 4-5 are CurrentVelocity, an s16 big-endian; phase
+        /// current is not in the state report at all. Any application reading
+        /// measuredCurrent was reading velocity, and reading it unsigned, so half
+        /// the range came back as a number near 65535.
+        ///
+        /// Phase current is parameters 39 and 40, in mA, read with ParamRead
+        /// (0x11). Converting counts per period to rpm needs the control period,
+        /// which is not yet established for SSDM-05 R1 -- so this property is
+        /// deliberately in the device's own units rather than a guessed rpm.
+        /// </remarks>
+        public short CurrentVelocity { get; private set; }
 
         // `public string nickName { get; }` used to be declared here, shadowing the
         // inherited public field (CS0108) with no setter - so the constructor's
@@ -43,8 +58,27 @@ namespace industREAL.CAN.CANGW
         #endregion PROPERTIES
 
         #region CONSTRUCTOR
+        /// <param name="canID">
+        /// Base identifier, 0x100-aligned and within 0x20000..0x27F00. Use
+        /// <see cref="CanFrameSubTypes.ServoAddressing.FromIndex"/> rather than a
+        /// literal.
+        /// </param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// If the base is out of range, or has a non-zero low byte -- which would
+        /// put this drive's telemetry on the same identifiers as a lower drive's
+        /// service replies. Failing here is the point: the alternative is a bus
+        /// where two drives answer for each other, which reads as an intermittent
+        /// wrong-axis fault on somebody's bench.
+        /// </exception>
         public ServoDevice(UInt32 canID, string nickName = " "):base(canID,nickName)
         {
+            if (!ServoAddressing.IsValid(canID))
+                throw new ArgumentOutOfRangeException(
+                    nameof(canID), canID,
+                    $"servo base ID must be 0x{ServoAddressing.First:X}..0x{ServoAddressing.Last:X} " +
+                    $"stepped by 0x{ServoAddressing.Stride:X} (low byte zero); " +
+                    $"0x{canID:X} would alias another drive's service frames");
+
             PreviousPosition = Int32.MinValue;
             
         }
@@ -88,25 +122,24 @@ namespace industREAL.CAN.CANGW
 
                 switch ((ServoFunction)FunctionOf(pFrame))
                 {
-                    case ServoFunction.PeriodicReport:
+                    case ServoFunction.StateReport:
                         {
                             // Guarded: an 8-byte report was assumed unconditionally,
                             // so a short frame threw IndexOutOfRange into the catch.
                             if (d.Length < 8)
                             {
-                                Log.Warn("Servo {0:X}: periodic report is {1} bytes, expected 8",
+                                Log.Warn("Servo {0:X}: state report is {1} bytes, expected 8",
                                          canBaseID, d.Length);
                                 return;
                             }
 
-                            this.ActualPosition = (int)(((UInt32)d[3]) |
-                                                ((UInt32)d[2] << 8) |
-                                                ((UInt32)d[1] << 16) |
-                                                ((UInt32)d[0] << 24));
-
-                            this.measuredCurrent = (ushort)((d[4] << 8) | d[5]);
-                            this.measuredVoltage = d[6] / 1.0f;
-                            this.measuredTemperaturePcb = d[7] / 1.0f;
+                            // s32 position, s16 velocity, u8 volts, u8 degrees --
+                            // all big-endian. Read through BinaryPrimitives so the
+                            // signedness is stated rather than implied by a cast.
+                            this.ActualPosition = BinaryPrimitives.ReadInt32BigEndian(d.AsSpan(0, 4));
+                            this.CurrentVelocity = BinaryPrimitives.ReadInt16BigEndian(d.AsSpan(4, 2));
+                            this.measuredVoltage = d[6];
+                            this.measuredTemperaturePcb = d[7];
                         }
                         break;
 

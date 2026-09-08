@@ -2,12 +2,13 @@ using industREAL.CAN.CANGW;
 using industREAL.CAN.CORE;
 using Xunit;
 using static HCE.CAN.Devices.ServoDevice.Types;
+using static industREAL.CAN.CANGW.CanFrameSubTypes;
 
 namespace industREAL.CAN.Devices.Tests;
 
 public class ServoDeviceTests
 {
-    private const uint Base = 0x0020000;   // CanFrameSubTypes.ServoCanBaseID.Default
+    private const uint Base = ServoAddressing.Default;   // 0x20000
 
     private static CanFrame Report(uint baseId, ServoFunction fn, params byte[] payload)
     {
@@ -34,22 +35,60 @@ public class ServoDeviceTests
     {
         // Regression: a get-only `nickName` property shadowed the inherited field,
         // so the constructor argument was invisible through the derived type.
-        var servo = new ServoDevice(Base, "collective");
-        Assert.Equal("collective", servo.nickName);
+        var servo = new ServoDevice(Base, "axis-0");
+        Assert.Equal("axis-0", servo.nickName);
     }
 
     [Fact]
-    public void PeriodicReportUpdatesTheMeasuredValues()
+    public void StateReportUpdatesTheMeasuredValues()
     {
         var servo = new ServoDevice(Base);
-        // position 0x00010203 big-endian, current 0x0405, voltage 6, temp 7
-        servo.HandleMessage(Report(Base, ServoFunction.PeriodicReport,
+        // position 0x00010203 big-endian, velocity 0x0405, voltage 6, temp 7
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport,
                                    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 6, 7));
 
         Assert.Equal(0x00010203, servo.ActualPosition);
-        Assert.Equal(0x0405, servo.measuredCurrent);
+        Assert.Equal(0x0405, servo.CurrentVelocity);
         Assert.Equal(6f, servo.measuredVoltage);
         Assert.Equal(7f, servo.measuredTemperaturePcb);
+    }
+
+    [Fact]
+    public void StateReportBytesFourAndFiveAreVelocityNotCurrent()
+    {
+        // This case is the defect stated as a test. Those two bytes were decoded
+        // into `measuredCurrent`, so an application asking for current got velocity.
+        // Phase current is not in the state report at all -- it is parameters 39/40,
+        // in mA, read with ParamRead 0x11.
+        var servo = new ServoDevice(Base);
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport,
+                                   0, 0, 0, 0, 0x01, 0x2C, 24, 30));
+
+        Assert.Equal(300, servo.CurrentVelocity);
+        Assert.Null(typeof(ServoDevice).GetProperty("measuredCurrent"));
+    }
+
+    [Fact]
+    public void NegativeVelocityDecodesAsNegative()
+    {
+        // It was read as a ushort, so the reverse half of the range surfaced as a
+        // number just under 65536 -- which looks like a plausible reading, not a
+        // decode bug, and that is what made it survive.
+        var servo = new ServoDevice(Base);
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport,
+                                   0, 0, 0, 0, 0xFF, 0xD4, 24, 30));
+
+        Assert.Equal(-44, servo.CurrentVelocity);
+    }
+
+    [Fact]
+    public void NegativePositionDecodesAsNegative()
+    {
+        var servo = new ServoDevice(Base);
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport,
+                                   0xFF, 0xFF, 0xFF, 0xFE, 0, 0, 24, 30));
+
+        Assert.Equal(-2, servo.ActualPosition);
     }
 
     [Fact]
@@ -60,7 +99,7 @@ public class ServoDeviceTests
         var servo = new ServoDevice(Base);
         Assert.False(servo.isAvailable());
 
-        servo.HandleMessage(Report(Base, ServoFunction.PeriodicReport,
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport,
                                    0, 0, 0, 0, 0, 0, 0, 0));
 
         Assert.True(servo.isAvailable());
@@ -81,27 +120,49 @@ public class ServoDeviceTests
     }
 
     [Fact]
-    public void AShortPeriodicReportIsRejectedRatherThanMisdecoded()
+    public void AShortStateReportIsRejectedRatherThanMisdecoded()
     {
         // Regression: an 8-byte payload was assumed unconditionally, so a short
         // frame threw IndexOutOfRange into a catch that swallowed it.
         var servo = new ServoDevice(Base);
-        servo.HandleMessage(Report(Base, ServoFunction.PeriodicReport, 1, 2, 3, 4));
+        servo.HandleMessage(Report(Base, ServoFunction.StateReport, 1, 2, 3, 4));
 
         Assert.Equal(0, servo.ActualPosition);
-        Assert.Equal(0, servo.measuredCurrent);
+        Assert.Equal(0, servo.CurrentVelocity);
         Assert.True(servo.isAvailable());   // still a frame from this device
     }
 
     [Fact]
     public void AFrameForAnotherServoIsIgnored()
     {
+        // The next servo is one STRIDE away. 0x20010 used to stand in for "another
+        // servo" here, which was the same mistake as the base-ID enum: 0x20010 is
+        // this device's own FirmwareVersion reply.
         var servo = new ServoDevice(Base);
-        servo.HandleMessage(Report(0x0020010, ServoFunction.PeriodicReport,
+        servo.HandleMessage(Report(ServoAddressing.FromIndex(1), ServoFunction.StateReport,
                                    9, 9, 9, 9, 9, 9, 9, 9));
 
         Assert.Equal(0, servo.ActualPosition);
         Assert.False(servo.isAvailable());
+    }
+
+    [Fact]
+    public void ServicesAboveTheLowNibbleReachTheDevice()
+    {
+        // With CORE's old four-bit function mask, everything from FirmwareVersion
+        // 0x10 upwards was rejected as belonging to another device. Nothing decodes
+        // them yet, but the device must at least SEE them -- otherwise parameter
+        // access and every acknowledged command time out with the reply on the bus.
+        var servo = new ServoDevice(Base);
+
+        foreach (var fn in new[] { ServoFunction.FirmwareVersion, ServoFunction.ParamRead,
+                                   ServoFunction.ParamWrite, ServoFunction.Store,
+                                   ServoFunction.Ack })
+        {
+            var fresh = new ServoDevice(Base);
+            fresh.HandleMessage(Report(Base, fn, 1, 2));
+            Assert.True(fresh.isAvailable(), $"service 0x{(byte)fn:X} was not accepted");
+        }
     }
 
     [Fact]
@@ -143,5 +204,59 @@ public class ServoDeviceTests
         var f = new ServoDevice(Base).GetResetCommand();
         Assert.Equal(Base | (uint)ServoFunction.SystemReset, f._canID);
         Assert.Equal(new byte[] { 1 }, f._data);
+    }
+}
+
+public class ServoAddressingTests
+{
+    [Fact]
+    public void BasesAreSpacedByOneHundredHex()
+    {
+        // 0x10 spacing -- what the retired enum used -- puts one drive's state
+        // report on the identifier of a lower drive's FirmwareVersion reply.
+        Assert.Equal(0x100u, ServoAddressing.Stride);
+        Assert.Equal(0x0020000u, ServoAddressing.FromIndex(0));
+        Assert.Equal(0x0020100u, ServoAddressing.FromIndex(1));
+        Assert.Equal(0x0027F00u, ServoAddressing.FromIndex(ServoAddressing.Count - 1));
+    }
+
+    [Fact]
+    public void OneHundredTwentyEightAddressesFitOnABus()
+    {
+        Assert.Equal(128, ServoAddressing.Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServoAddressing.FromIndex(128));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServoAddressing.FromIndex(-1));
+    }
+
+    [Fact]
+    public void RoundTripsThroughAnIndex()
+    {
+        for (int i = 0; i < ServoAddressing.Count; i++)
+            Assert.Equal(i, ServoAddressing.ToIndex(ServoAddressing.FromIndex(i)));
+
+        Assert.Equal(-1, ServoAddressing.ToIndex(0x0020010));   // not a valid base
+    }
+
+    [Fact]
+    public void RejectsABaseWithANonZeroLowByte()
+    {
+        Assert.False(ServoAddressing.IsValid(0x0020010));
+        Assert.False(ServoAddressing.IsValid(0x0020001));
+        Assert.False(ServoAddressing.IsValid(0x001FF00));   // below range
+        Assert.False(ServoAddressing.IsValid(0x0028000));   // above range
+        Assert.True(ServoAddressing.IsValid(0x0020000));
+        Assert.True(ServoAddressing.IsValid(0x0027F00));
+    }
+
+    [Fact]
+    public void ConstructingAServoOnAnAliasingBaseThrows()
+    {
+        // The enforcement half: a wrong base used to be accepted silently and then
+        // showed up as two drives answering for each other on a bench.
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new ServoDevice(0x0020010));
+        Assert.Contains("alias", ex.Message);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServoDevice(0x0030000));
+        _ = new ServoDevice(ServoAddressing.FromIndex(7));   // valid: no throw
     }
 }

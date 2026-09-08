@@ -24,15 +24,32 @@ namespace HCE.CAN.Devices.ServoDevice
         //#define CAN_SRV_FWUPD_ReadMemory	0x0D
         //#define CAN_SRV_SysReset			0x0F
         /// </summary>
+        /// <remarks>
+        /// FUNCTION_MASK = 0x0F used to live here as well. It was wrong -- the
+        /// function field is the low byte -- and a second copy of a value the base
+        /// class already owns is a second thing to get wrong, so it is gone:
+        /// CanDeviceBase.FunctionMask is the only definition.
+        ///
+        /// SetDeviceId = 0x04 is also gone. Protocol version 1 retired service 0x04
+        /// (SetDeviceBaseID) and 0x05 (Acceleration) and never reassigned them, so
+        /// the firmware ignores 0x04. Rebasing is a parameter write: ParamWrite
+        /// (0x12) of parameter 0, then Store (0x13).
+        /// </remarks>
         public enum ServoFunction : byte
         {
-            FUNCTION_MASK   = 0x0F,
-            PeriodicReport  = 0x00,
+            StateReport     = 0x00,
             StatusReport    = 0x01,
             Homing          = 0x02,
+            Stop            = 0x03,
             MotionControl   = 0x06,
-            SetDeviceId     = 0x04,
-            SystemReset     = 0x0F
+            SetCurrentPos   = 0x07,
+            EnterBootloader = 0x0E,
+            SystemReset     = 0x0F,
+            FirmwareVersion = 0x10,
+            ParamRead       = 0x11,
+            ParamWrite      = 0x12,
+            Store           = 0x13,
+            Ack             = 0x7F
 
         }
 
