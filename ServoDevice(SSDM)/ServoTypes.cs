@@ -14,10 +14,9 @@ namespace HCE.CAN.Devices.ServoDevice
         /// drifted -- it still presented SetDeviceBaseID (0x04) and Acceleration
         /// (0x05) as current, and both were retired.
         ///
-        /// Firmware update (FWUPD_GetInfo 0x0A, EraseMemory 0x0B, WriteMemory 0x0C,
-        /// ReadMemory 0x0D) is deliberately absent: this SDK does not implement the
-        /// transfer yet. When it does, it owns the whole sequence, because an
-        /// application should not be assembling flash writes by hand.
+        /// Firmware update (0x0A-0x0D) is implemented by ServoFirmwareUpdater, which
+        /// owns the whole sequence -- an application should not be assembling flash
+        /// writes by hand.
         ///
         /// EnterBootloader (0x0E) is absent for a different reason and permanently:
         /// it resets into the ST ROM system bootloader, which would accept an image
@@ -42,6 +41,10 @@ namespace HCE.CAN.Devices.ServoDevice
             Stop            = 0x03,
             MotionControl   = 0x06,
             SetCurrentPos   = 0x07,
+            FwUpdGetInfo    = 0x0A,
+            FwUpdErase      = 0x0B,
+            FwUpdWrite      = 0x0C,
+            FwUpdRead       = 0x0D,
             SystemReset     = 0x0F,
             FirmwareVersion = 0x10,
             ParamRead       = 0x11,
