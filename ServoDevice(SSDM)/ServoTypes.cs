@@ -9,20 +9,19 @@ namespace HCE.CAN.Devices.ServoDevice
     public class Types
     {
         /// <summary>
-        /// SSDM firmware CAN function codes
-        /// #define CAN_SRV_StateReport			0x00
-        //#define CAN_SRV_StatusReport		0x01
-        //#define CAN_SRV_Home				0x02
-        //#define CAN_SRV_Stop				0x03
-        //#define CAN_SRV_SetDeviceBaseID	 	0x04
-        //#define CAN_SRV_Acceleration		0x05
-        //#define CAN_SRV_MotionControl	   	0x06
-        //#define CAN_SRV_SetCurrentPosition	0x07
-        //#define CAN_SRV_FWUPD_GetInfo		0x0A
-        //#define CAN_SRV_FWUPD_EraseMemory	0x0B
-        //#define CAN_SRV_FWUPD_WriteMemory	0x0C
-        //#define CAN_SRV_FWUPD_ReadMemory	0x0D
-        //#define CAN_SRV_SysReset			0x0F
+        /// SSDM-05 service codes, protocol version 1. The enum below is the list; it
+        /// used to be preceded by a pasted copy of the firmware's #defines, which had
+        /// drifted -- it still presented SetDeviceBaseID (0x04) and Acceleration
+        /// (0x05) as current, and both were retired.
+        ///
+        /// Firmware update (FWUPD_GetInfo 0x0A, EraseMemory 0x0B, WriteMemory 0x0C,
+        /// ReadMemory 0x0D) is deliberately absent: this SDK does not implement the
+        /// transfer yet. When it does, it owns the whole sequence, because an
+        /// application should not be assembling flash writes by hand.
+        ///
+        /// EnterBootloader (0x0E) is absent for a different reason and permanently:
+        /// it resets into the ST ROM system bootloader, which would accept an image
+        /// industREAL did not sign, and these devices are locked.
         /// </summary>
         /// <remarks>
         /// FUNCTION_MASK = 0x0F used to live here as well. It was wrong -- the
@@ -43,7 +42,6 @@ namespace HCE.CAN.Devices.ServoDevice
             Stop            = 0x03,
             MotionControl   = 0x06,
             SetCurrentPos   = 0x07,
-            EnterBootloader = 0x0E,
             SystemReset     = 0x0F,
             FirmwareVersion = 0x10,
             ParamRead       = 0x11,
