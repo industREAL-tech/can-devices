@@ -3,7 +3,7 @@
   <PropertyGroup>
 	  <TargetFramework>net8.0</TargetFramework>
 	  <PackageId>industREAL.CAN.CanDevices</PackageId>
-	  <Version>0.2.0</Version>
+	  <Version>0.2.1</Version>
 	  <!-- Breaking again: ServoFunction.EnterBootloader is gone. 0x0E resets into the
 	       ST ROM bootloader, which is a closed path on locked hardware, so no host
 	       library should name it. NOT yet published; 0.1.0 is what is on nuget.org. -->
