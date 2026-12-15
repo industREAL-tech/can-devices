@@ -71,8 +71,9 @@ namespace HCE.CAN.Devices.ServoDevice
             V5V = 1 << 10,  // bit 10
             VDD = 1 << 11,  // bit 11
             CLK = 1 << 12,  // bit 12
+            ImonOffset = 1 << 13,  // bit 13: current-sense offset out of range at start-up (fatal, latched)
             All = Any | OT | VIN_OV | VIN_UV | Driver | Comm | CAN_TX | OC |
-                  Encoder | Uncalibrated | V5V | VDD | CLK
+                  Encoder | Uncalibrated | V5V | VDD | CLK | ImonOffset
         }
     }
 }

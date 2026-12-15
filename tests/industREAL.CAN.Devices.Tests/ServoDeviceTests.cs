@@ -120,6 +120,19 @@ public class ServoDeviceTests
     }
 
     [Fact]
+    public void StatusReportNamesTheImonOffsetFault()
+    {
+        // Firmware bit 13: the current-sense offset was out of range at start-up (fatal).
+        var servo = new ServoDevice(Base);
+        servo.HandleMessage(Report(Base, ServoFunction.StatusReport,
+                                   0x20, 0x01, 0, 0, 0, 0));
+
+        Assert.Equal(ServoFaultFlags.ImonOffset | ServoFaultFlags.Any, servo.faults);
+        Assert.Equal("Any, ImonOffset", servo.faults.ToString());
+        Assert.True(ServoFaultFlags.All.HasFlag(ServoFaultFlags.ImonOffset));
+    }
+
+    [Fact]
     public void AShortStateReportIsRejectedRatherThanMisdecoded()
     {
         // Regression: an 8-byte payload was assumed unconditionally, so a short
